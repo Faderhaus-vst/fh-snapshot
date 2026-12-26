@@ -25,6 +25,32 @@ namespace
 
     String upper (const String& key) { return pb::tr (key).toUpperCase(); }
 
+    // Kontrast: Schrift und Bahnen auf dem Fotopapier (in beiden Ansichten hell)
+    const Colour cardInk  { 0xff57443a };   // kleine Beschriftungen und Werte
+    const Colour cardSoft { 0xff6b5545 };   // Zwischenüberschriften
+    const Colour cardTrack { 0xffe6d5b7 };  // leere Bahnen
+    const Colour cardCell { 0xffe0ceae };   // leere Stufen
+
+    float luminance (Colour c)
+    {
+        const auto lin = [] (float v) { return v <= 0.04045f ? v / 12.92f : std::pow ((v + 0.055f) / 1.055f, 2.4f); };
+        return 0.2126f * lin (c.getFloatRed()) + 0.7152f * lin (c.getFloatGreen()) + 0.0722f * lin (c.getFloatBlue());
+    }
+
+    float contrast (Colour a, Colour b)
+    {
+        const float la = luminance (a), lb = luminance (b);
+        return (jmax (la, lb) + 0.05f) / (jmin (la, lb) + 0.05f);
+    }
+
+    /** Dunkelt eine Modulfarbe ab, bis sie auf dem Papier mindestens das Kontrastverhältnis erreicht. */
+    Colour readable (Colour c, Colour bg, float minRatio = 3.0f)
+    {
+        for (int i = 0; i < 12 && contrast (c, bg) < minRatio; ++i)
+            c = c.darker (0.12f);
+        return c;
+    }
+
     void drawTxt (Graphics& g, const String& s, Rectangle<float> r, Font f, Colour c, Justification j = Justification::centredLeft)
     {
         g.setColour (c);
@@ -54,11 +80,11 @@ namespace
 const Palette& Palette::get (bool dusk)
 {
     static const Palette sunP {
-        hex (0xf6ecd9), hex (0xd9c6a3), hex (0xfffdf8), hex (0x3d2f28), hex (0x6e5a4c), hex (0x3d2f28), hex (0x6b5747),
+        hex (0xf6ecd9), hex (0xd9c6a3), hex (0xfffdf8), hex (0x3d2f28), hex (0x5a4839), hex (0x3d2f28), hex (0x54433a),
         hex (0xe0672f), hex (0xe7ae3f), hex (0x3f8f86), hex (0xee9a8a), Colour (0xbf78beaf), Colour (0xbff0a08c),
         hex (0xefe2c8), hex (0xd8c4a0), hex (0x4a3a32), hex (0xfff4dc), hex (0xf1e4cc) };
     static const Palette duskP {
-        hex (0x33293d), hex (0x5a4a63), hex (0xfff8ee), hex (0x3d2f28), hex (0x6e5a4c), hex (0xfbe3c8), hex (0xdcbfa8),
+        hex (0x33293d), hex (0x5a4a63), hex (0xfff8ee), hex (0x3d2f28), hex (0x5a4839), hex (0xfff0dc), hex (0xf0dac8),
         hex (0xf07a3c), hex (0xf0bb4c), hex (0x5fb0a5), hex (0xf2a596), Colour (0xcc78beaf), Colour (0xccf0a08c),
         hex (0x42354d), hex (0x5e4d6a), hex (0xfff4dc), hex (0x3d2f28), hex (0xf1e4cc) };
     return dusk ? duskP : sunP;
@@ -103,7 +129,7 @@ void Strip::paint (Graphics& g)
     const auto& p = pal();
     auto r = getLocalBounds().toFloat();
     const float v = (float) valueToProportionOfLength (getValue());
-    const auto track = hex (0xf1e4cc);
+    const auto track = cardTrack;
 
     if (look == Look::amount || look == Look::year)
     {
@@ -127,12 +153,12 @@ void Strip::paint (Graphics& g)
     if (look == Look::steps)
     {
         // Beschriftung links, acht Stufen, Wert rechts
-        auto labelR = r.removeFromLeft (62.0f);
+        auto labelR = r.removeFromLeft (72.0f);
         auto valueR = r.removeFromRight (22.0f);
-        drawTxt (g, upper (labelKey), labelR, Fonts::sans (9.5f), hex (0x8a7462));
-        drawTxt (g, String (roundToInt (v * 100.0f)), valueR, Fonts::sans (9.5f), hex (0x8a7462), Justification::centredRight);
+        drawTxt (g, upper (labelKey), labelR, Fonts::sans (12.0f), cardInk);
+        drawTxt (g, String (roundToInt (v * 100.0f)), valueR, Fonts::sans (12.0f), cardInk, Justification::centredRight);
         auto t = r.withSizeKeepingCentre (r.getWidth(), 11.0f);
-        g.setColour (hex (0xf4ead8));
+        g.setColour (hex (0xf1e5cf));
         g.fillRoundedRectangle (t, 4.0f);
         t = t.reduced (2.0f);
         const int steps = 8;
@@ -141,7 +167,7 @@ void Strip::paint (Graphics& g)
         for (int i = 0; i < steps; ++i)
         {
             auto cell = Rectangle<float> (t.getX() + i * (w + 1.0f), t.getY(), w, t.getHeight());
-            g.setColour (i < on ? hex (0xfbe9c4).interpolatedWith (colour, 0.25f + 0.75f * i / (steps - 1.0f)) : hex (0xfbf3e3));
+            g.setColour (i < on ? colour.interpolatedWith (readable (colour, hex (0xfffdf8), 2.4f), (float) i / (steps - 1.0f)) : cardCell);
             g.fillRoundedRectangle (cell, 2.0f);
         }
         return;
@@ -149,12 +175,12 @@ void Strip::paint (Graphics& g)
 
     // thin: Beschriftung, dünne Bahn, Wert (Flimmern, Echo-Regler)
     const bool onPaper = labelKey.startsWith ("ui.flicker") || labelKey.startsWith ("ui.post");
-    const auto labelC = onPaper ? hex (0x8a7462) : p.dim;
+    const auto labelC = onPaper ? cardInk : p.dim;
     auto head = r.removeFromTop (12.0f);
-    drawTxt (g, upper (labelKey), head, Fonts::sans (9.5f), labelC);
-    drawTxt (g, String (roundToInt (v * 100.0f)) + " %", head, Fonts::sans (9.5f), labelC, Justification::centredRight);
+    drawTxt (g, upper (labelKey), head, Fonts::sans (11.5f), labelC);
+    drawTxt (g, String (roundToInt (v * 100.0f)) + " %", head, Fonts::sans (11.5f), labelC, Justification::centredRight);
     auto t = r.withSizeKeepingCentre (r.getWidth() - 12.0f, 6.0f);
-    g.setColour (onPaper ? hex (0xf1e4cc) : p.trayEdge);
+    g.setColour (onPaper ? cardTrack : p.trayEdge);
     g.fillRoundedRectangle (t, 3.0f);
     g.setColour (colour);
     g.fillRoundedRectangle (t.withWidth (jmax (6.0f, t.getWidth() * v)), 3.0f);
@@ -203,10 +229,10 @@ void Knob::paint (Graphics& g)
     g.setColour (hex (0x3d2f28));
     g.drawLine (c.x, c.y, c.x + len * std::sin (a1), c.y - len * std::cos (a1), big ? 3.0f : 2.4f);
 
-    auto lab = Rectangle<float> (r.getX(), k.getBottom() + 4.0f, r.getWidth(), big ? 14.0f : 11.0f);
-    drawTxt (g, upper (labelKey), lab, Fonts::sans (big ? 12.5f : 9.5f), big ? p.label : p.dim, Justification::centred);
+    auto lab = Rectangle<float> (r.getX(), k.getBottom() + 4.0f, r.getWidth(), big ? 14.0f : 14.0f);
+    drawTxt (g, upper (labelKey), lab, Fonts::sans (big ? 13.0f : 12.0f), big ? p.label : p.dim, Justification::centred);
     const String vt = valueText ? valueText (getValue()) : parameter.getCurrentValueAsText();
-    drawTxt (g, vt, lab.translated (0, lab.getHeight() + 1.0f), Fonts::sans (big ? 12.0f : 9.5f), p.dim, Justification::centred);
+    drawTxt (g, vt, lab.translated (0, lab.getHeight() + 1.0f), Fonts::sans (big ? 12.5f : 12.0f), p.dim, Justification::centred);
 }
 
 //==============================================================================
@@ -233,21 +259,21 @@ void Switch::paintButton (Graphics& g, bool, bool)
     if (stacked)
     {
         auto sw = Rectangle<float> (24.0f, 14.0f).withCentre ({ r.getCentreX(), r.getY() + 9.0f });
-        g.setColour (on ? colour : hex (0xc9b8a0));
+        g.setColour (on ? colour : hex (0xb3a088));
         g.fillRoundedRectangle (sw, 7.0f);
         g.setColour (Colours::white);
         g.fillEllipse (Rectangle<float> (10.0f, 10.0f).withCentre ({ on ? sw.getRight() - 7.0f : sw.getX() + 7.0f, sw.getCentreY() }));
         if (label.isNotEmpty())
-            drawTxt (g, label, r.withTrimmedTop (20.0f), Fonts::sans (10.5f), ink, Justification::centredTop);
+            drawTxt (g, label, r.withTrimmedTop (20.0f), Fonts::sans (11.5f), ink, Justification::centredTop);
         return;
     }
     auto sw = Rectangle<float> (24.0f, 14.0f).withCentre ({ r.getX() + (onPaper ? 16.0f : 13.0f), r.getCentreY() });
-    g.setColour (on ? colour : hex (0xc9b8a0));
+    g.setColour (on ? colour : hex (0xb3a088));
     g.fillRoundedRectangle (sw, 7.0f);
     g.setColour (Colours::white);
     g.fillEllipse (Rectangle<float> (10.0f, 10.0f).withCentre ({ on ? sw.getRight() - 7.0f : sw.getX() + 7.0f, sw.getCentreY() }));
     if (label.isNotEmpty())
-        drawTxt (g, label, r.withTrimmedLeft (sw.getRight() - r.getX() + 4.0f).withTrimmedRight (onPaper ? 6.0f : 0.0f), Fonts::sans (10.5f), ink);
+        drawTxt (g, label, r.withTrimmedLeft (sw.getRight() - r.getX() + 4.0f).withTrimmedRight (onPaper ? 6.0f : 0.0f), Fonts::sans (11.5f), ink);
 }
 
 //==============================================================================
@@ -300,10 +326,10 @@ float RangeBar::fromX (float x) const { return jlimit (0.0f, 1.0f, (x - 5.0f) / 
 void RangeBar::paint (Graphics& g)
 {
     auto r = getLocalBounds().toFloat().withSizeKeepingCentre ((float) getWidth(), 10.0f);
-    g.setColour (hex (0xf1e4cc));
+    g.setColour (cardTrack);
     g.fillRoundedRectangle (r, 5.0f);
     const float x0 = toX (loV), x1 = toX (hiV);
-    g.setColour (hex (0xfbe9c4).interpolatedWith (colour, 0.55f));
+    g.setColour (hex (0xfbe9c4).interpolatedWith (colour, 0.8f));
     g.fillRoundedRectangle (Rectangle<float> (x0, r.getY() + 2.0f, jmax (2.0f, x1 - x0), r.getHeight() - 4.0f), 4.0f);
     for (float x : { x0, x1 })
     {
@@ -472,20 +498,20 @@ void Card::paint (Graphics& g)
     drawTxt (g, pb::tr ("mod." + String (SnapshotProcessor::modulePrefix (module)) + ".title"), { 12.0f, 126.0f, 160.0f, 32.0f },
           Fonts::hand (31.0f), p.ink);
     drawTxt (g, pb::tr ("mod." + String (SnapshotProcessor::modulePrefix (module)) + ".sub"), { 12.0f, 157.0f, 160.0f, 14.0f },
-          Fonts::sans (10.5f), p.soft);
+          Fonts::sans (12.0f), p.soft);
 
     // Menge
     const float a = (float) amount.valueToProportionOfLength (amount.getValue());
-    drawTxt (g, upper ("ui.amount"), { 12.0f, 212.0f, 80.0f, 20.0f }, Fonts::sans (11.5f), p.ink);
-    drawTxt (g, String (roundToInt (a * 100.0f)) + " %", { 80.0f, 206.0f, 88.0f, 28.0f }, Fonts::sans (24.0f), c, Justification::centredRight);
+    drawTxt (g, upper ("ui.amount"), { 12.0f, 212.0f, 80.0f, 20.0f }, Fonts::sans (13.0f), p.ink);
+    drawTxt (g, String (roundToInt (a * 100.0f)) + " %", { 80.0f, 206.0f, 88.0f, 28.0f }, Fonts::sans (24.0f), readable (c, p.paper), Justification::centredRight);
 
     // Feinschliff
     const float dashY = 272.0f;
-    g.setColour (hex (0xe2d3b8));
+    g.setColour (hex (0xd3c09f));
     for (float x = 12.0f; x < cardW - 12.0f; x += 6.0f)
         g.fillRect (x, dashY, 3.0f, 1.0f);
-    drawTxt (g, upper ("ui.fine"), { 12.0f, 276.0f, 120.0f, 12.0f }, Fonts::sans (9.0f), hex (0xa8927f));
-    drawTxt (g, upper ("ui.range"), { 12.0f, (float) cut.getY(), 100.0f, 16.0f }, Fonts::sans (9.5f), hex (0x8a7462));
+    drawTxt (g, upper ("ui.fine"), { 12.0f, 274.0f, 140.0f, 14.0f }, Fonts::sans (11.0f), cardSoft);
+    drawTxt (g, upper ("ui.range"), { 12.0f, (float) cut.getY(), 100.0f, 16.0f }, Fonts::sans (12.0f), cardInk);
 }
 
 void Card::paintImage (Graphics& g, Rectangle<float> r, float a) const
@@ -741,7 +767,7 @@ void SnapshotEditor::Board::paint (Graphics& g)
     auto presetR = Rectangle<float> (436.0f, 32.0f, 228.0f, 40.0f);
     g.setColour (p.paper);
     g.fillRoundedRectangle (presetR, 20.0f);
-    drawTxt (g, upper ("ui.roll"), presetR.withTrimmedLeft (16.0f).withWidth (50.0f), Fonts::sans (10.0f), hex (0x8a7462));
+    drawTxt (g, upper ("ui.roll"), presetR.withTrimmedLeft (16.0f).withWidth (50.0f), Fonts::sans (11.0f), cardInk);
     drawTxt (g, e.proc.getProgramName (e.proc.getCurrentProgram()), presetR.withTrimmedLeft (62.0f).withTrimmedRight (10.0f),
           Fonts::hand (24.0f), p.ink);
 
@@ -775,7 +801,7 @@ void SnapshotEditor::Board::paint (Graphics& g)
         g.setColour (hex (0xfff4dc));
         g.strokePath (w, PathStrokeType (1.6f, PathStrokeType::curved, PathStrokeType::rounded));
         drawTxt (g, k == 0 ? String ("ORIGINAL") : "ECHO " + String (k), fr.withTrimmedTop (28.0f).withTrimmedLeft (6.0f),
-              Fonts::sans (9.5f), hex (0x4a2a16));
+              Fonts::sans (11.5f), hex (0x4a2a16));
     }
 
     // Ablage
@@ -789,8 +815,8 @@ void SnapshotEditor::Board::paint (Graphics& g)
     g.fillRoundedRectangle (box, 16.0f);
     g.setColour (p.acc);
     g.drawRoundedRectangle (box.reduced (1.5f), 16.0f, 3.0f);
-    const auto boxInk = d ? p.dim : hex (0x8a7462);
-    drawTxt (g, upper ("ui.year"), { box.getX() + 20.0f, box.getY() + 10.0f, 360.0f, 14.0f }, Fonts::sans (10.5f), boxInk);
+    const auto boxInk = d ? p.dim : cardInk;
+    drawTxt (g, upper ("ui.year"), { box.getX() + 20.0f, box.getY() + 10.0f, 360.0f, 16.0f }, Fonts::sans (12.0f), boxInk);
     const float yv = e.value ("year");
     const String yr (2026 - roundToInt (yv * 76.0f));
     for (int i = 0; i < 4; ++i)
@@ -804,9 +830,9 @@ void SnapshotEditor::Board::paint (Graphics& g)
         g.fillRect (t.getX(), t.getCentreY() - 0.5f, t.getWidth(), 1.0f);
         drawTxt (g, yr.substring (i, i + 1), t, Fonts::sans (38.0f), p.tileText, Justification::centred);
     }
-    drawTxt (g, pb::tr ("ui.today"), { 642.0f, trayTop + 70.0f, 60.0f, 14.0f }, Fonts::sans (10.0f), boxInk);
-    drawTxt (g, String (roundToInt (yv * 100.0f)) + " %", { 700.0f, trayTop + 70.0f, 80.0f, 14.0f }, Fonts::sans (10.0f), boxInk, Justification::centred);
-    drawTxt (g, "1950", { 780.0f, trayTop + 70.0f, 58.0f, 14.0f }, Fonts::sans (10.0f), boxInk, Justification::centredRight);
+    drawTxt (g, pb::tr ("ui.today"), { 642.0f, trayTop + 70.0f, 60.0f, 14.0f }, Fonts::sans (12.0f), boxInk);
+    drawTxt (g, String (roundToInt (yv * 100.0f)) + " %", { 700.0f, trayTop + 70.0f, 80.0f, 14.0f }, Fonts::sans (12.0f), boxInk, Justification::centred);
+    drawTxt (g, "1950", { 780.0f, trayTop + 70.0f, 58.0f, 14.0f }, Fonts::sans (12.0f), boxInk, Justification::centredRight);
 }
 
 void SnapshotEditor::timerCallback()
